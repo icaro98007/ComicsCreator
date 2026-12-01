@@ -1,7 +1,7 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
-*/
+ */
 
 import React from 'react';
 import { ComicFace, INITIAL_PAGES, GATE_PAGE } from './types';
@@ -188,6 +188,27 @@ export const Panel: React.FC<PanelProps> = ({
         <div className={`panel-container relative group ${isFullBleed ? '!p-0 !bg-[#0a0a0a]' : ''}`}>
             <div className="gloss"></div>
             {face.imageUrl && <img src={face.imageUrl} alt="Comic panel" className={`panel-image ${isFullBleed ? '!object-cover' : ''}`} />}
+
+            {/* Narrator Caption & Speech Bubble for story panels with image */}
+            {face.type === 'story' && !face.isDecisionPage && (face.narrative?.caption || face.narrative?.dialogue) && (
+                <div className="absolute inset-x-3 top-3 bottom-3 flex flex-col justify-between pointer-events-none z-10">
+                    {face.narrative?.caption ? (
+                        <div className="bg-yellow-300/95 border-[2.5px] border-black shadow-[3px_3px_0px_black] px-2.5 py-1.5">
+                            <p className="font-bold text-[11px] sm:text-xs text-black leading-snug uppercase tracking-tight">
+                                {face.narrative.caption}
+                            </p>
+                        </div>
+                    ) : <div />}
+
+                    {face.narrative?.dialogue && (
+                        <div className="bg-white/95 border-[2.5px] border-black rounded-2xl shadow-[3px_3px_0px_black] px-3 py-1.5 max-w-[92%] mx-auto">
+                            <p className="font-bold text-xs sm:text-sm text-black leading-snug text-center">
+                                &ldquo;{face.narrative.dialogue}&rdquo;
+                            </p>
+                        </div>
+                    )}
+                </div>
+            )}
             
             {/* Decision Buttons */}
             {face.isDecisionPage && face.choices.length > 0 && (

@@ -1,8 +1,7 @@
-
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
-*/
+ */
 
 import React, { useState, useRef } from 'react';
 import { GoogleGenAI } from "./genaiProxy";
@@ -144,15 +143,13 @@ const App: React.FC = () => {
         const truncatedStory = sourceStoryText.slice(0, 24000);
         coreDriver += `\n\nSOURCE STORY TO ADAPT (CRITICAL: Faithfully adapt the plot, characters, setting, and progression of this uploaded story across ${MAX_STORY_PAGES} pages. Map Page ${pageNum}/${MAX_STORY_PAGES} to the matching point in the narrative arc):\n"""\n${truncatedStory}\n"""`;
     }
-    
-    const isSliceOfLife = selectedGenre.includes("Comedy") || selectedGenre.includes("Teen") || selectedGenre.includes("Slice");
 
     // Guardrails to prevent everything becoming "Quantum Sci-Fi"
     const guardrails = sourceStoryText ? '' : `
     NEGATIVE CONSTRAINTS:
-    1. UNLESS GENRE IS "Dark Sci-Fi" OR "Superhero Action" OR "Custom": DO NOT use technical jargon like "Quantum", "Timeline", "Portal", "Multiverse", or "Singularity".
-    2. IF GENRE IS "Teen Drama" OR "Lighthearted Comedy": The "stakes" must be SOCIAL, EMOTIONAL, or PERSONAL (e.g., a rumor, a competition, a broken promise, being late, embarrassing oneself). Do NOT make it life-or-death. Keep it grounded.
-    3. Avoid "The artifact" or "The device" unless established earlier.
+1. UNLESS GENRE IS "Dark Sci-Fi" OR "Superhero Action" OR "Custom": DO NOT use technical jargon like "Quantum", "Timeline", "Portal", "Multiverse", or "Singularity".
+2. IF GENRE IS "Teen Drama" OR "Lighthearted Comedy": The "stakes" must be SOCIAL, EMOTIONAL, or PERSONAL (e.g., a rumor, a competition, a broken promise, being late, embarrassing oneself). Do NOT make it life-or-death. Keep it grounded.
+3. Avoid "The artifact" or "The device" unless established earlier.
     `;
 
     // BASE INSTRUCTION: Strictly enforce language for output text.
@@ -170,7 +167,6 @@ const App: React.FC = () => {
     } else if (isDecisionPage) {
         instruction += " End with a PSYCHOLOGICAL choice about VALUES, RELATIONSHIPS, or RISK. (e.g., Truth vs. Safety, Forgive vs. Avenge). The options must NOT be simple physical actions like 'Go Left'.";
     } else {
-        // Neutralized Narrative Arc to avoid forcing "scary mystery" tones if the genre doesn't call for it.
         if (pageNum === 1) {
             instruction += " INCITING INCIDENT. An event disrupts the status quo. Establish the genre's intended mood. (If Slice of Life: A social snag/surprise. If Adventure: A call to action).";
         } else if (pageNum <= 4) {
@@ -318,7 +314,7 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
         }
 
         const styleEra = selectedGenre === 'Custom' ? "Modern American" : selectedGenre;
-        let promptText = `STYLE: ${styleEra} comic book art, detailed ink, vibrant colors, PG-13 graphic novel illustration. `;
+        let promptText = `STYLE: ${styleEra} graphic novel comic book art, crisp ink linework, dramatic comic lighting, rich stylized colors. `;
         
         if (type === 'cover') {
             const langName = LANGUAGES.find(l => l.code === selectedLanguage)?.name || "English";
@@ -327,11 +323,8 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
             promptText += `TYPE: Comic Back Cover. FULL PAGE VERTICAL ART. Dramatic teaser. Text: "NEXT ISSUE SOON".`;
         } else {
             const sceneText = useSanitizedScene ? sanitizeSceneForComicArt(beat.scene) : beat.scene;
-            promptText += `TYPE: Vertical comic panel. SCENE: ${sceneText}. `;
-            promptText += `INSTRUCTIONS: Maintain strict character likeness. If scene mentions 'HERO', you MUST use REFERENCE 1. If scene mentions 'CO-STAR' or 'SIDEKICK', you MUST use REFERENCE 2.`;
-            
-            if (beat.caption) promptText += ` INCLUDE CAPTION BOX: "${beat.caption}"`;
-            if (beat.dialogue) promptText += ` INCLUDE SPEECH BUBBLE: "${beat.dialogue}"`;
+            promptText += `TYPE: Vertical comic book panel. SCENE: ${sceneText}. `;
+            promptText += `INSTRUCTIONS: Maintain consistent character appearance across panels. If scene mentions 'HERO', follow REFERENCE 1. If scene mentions 'CO-STAR' or 'SIDEKICK', follow REFERENCE 2.`;
         }
 
         parts.push({ text: promptText });
@@ -555,7 +548,45 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
     pagesToPrint.forEach((face, index) => {
         if (index > 0) doc.addPage([PAGE_WIDTH, PAGE_HEIGHT], 'portrait');
         if (face.imageUrl) {
-            doc.addImage(face.imageUrl, 'JPEG', 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+            const imgFormat = face.imageUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+            doc.addImage(face.imageUrl, imgFormat, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+
+            if (face.type === 'story' && face.narrative) {
+                // Cuadro superior de narración (amarillo estilo cómic)
+                if (face.narrative.caption) {
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(10.5);
+                    const capText = face.narrative.caption.toUpperCase();
+                    const capLines = doc.splitTextToSize(capText, PAGE_WIDTH - 64);
+                    const boxH = capLines.length * 14 + 16;
+
+                    doc.setFillColor(253, 224, 71);
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(2);
+                    doc.rect(20, 20, PAGE_WIDTH - 40, boxH, 'FD');
+
+                    doc.setTextColor(0, 0, 0);
+                    doc.text(capLines, 32, 35);
+                }
+
+                // Globo inferior de diálogo (blanco redondeado con borde negro)
+                if (face.narrative.dialogue) {
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(11.5);
+                    const diaText = `"${face.narrative.dialogue}"`;
+                    const diaLines = doc.splitTextToSize(diaText, PAGE_WIDTH - 80);
+                    const bubbleH = diaLines.length * 15 + 20;
+                    const bubbleY = PAGE_HEIGHT - bubbleH - 24;
+
+                    doc.setFillColor(255, 255, 255);
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(2);
+                    doc.roundedRect(28, bubbleY, PAGE_WIDTH - 56, bubbleH, 12, 12, 'FD');
+
+                    doc.setTextColor(0, 0, 0);
+                    doc.text(diaLines, PAGE_WIDTH / 2, bubbleY + 18, { align: 'center' });
+                }
+            }
         } else if (face.narrative) {
             doc.setFillColor(24, 24, 27);
             doc.rect(0, 0, PAGE_WIDTH, PAGE_HEIGHT, 'F');
