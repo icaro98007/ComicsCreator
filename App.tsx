@@ -80,6 +80,23 @@ const App: React.FC = () => {
   };
 
   const extractPdfStoryText = async (base64: string): Promise<string> => {
+    try {
+      const localRes = await fetch('/api/extract-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base64 }),
+      });
+
+      if (localRes.ok) {
+        const data = await localRes.json();
+        if (data?.text && !data?.isScannedOrEmpty) {
+          return String(data.text).trim();
+        }
+      }
+    } catch (err) {
+      console.warn('Local PDF extractor fallback:', err);
+    }
+
     const ai = getAI();
     const res = await ai.models.generateContent({
       model: MODEL_TEXT_NAME,
@@ -89,6 +106,15 @@ const App: React.FC = () => {
       ]
     });
     return (res.text || '').trim();
+  };
+
+  const getStorySliceForPage = (fullText: string, pageNum: number, totalPages: number): string => {
+    const clean = fullText.slice(0, 24000).trim();
+    if (!clean) return "";
+    const chunkSize = Math.ceil(clean.length / totalPages);
+    const start = Math.max(0, (pageNum - 1) * chunkSize - 120);
+    const end = Math.min(clean.length, pageNum * chunkSize + 180);
+    return clean.slice(start, end).trim();
   };
 
   const generateBeat = async (history: ComicFace[], isRightPage: boolean, pageNum: number, isDecisionPage: boolean): Promise<Beat> => {
@@ -113,7 +139,6 @@ const App: React.FC = () => {
     let friendInstruction = "Not yet introduced.";
     if (friendRef.current) {
         friendInstruction = "ACTIVE and PRESENT (User Provided).";
-        // If the last panel wasn't the friend, strongly suggest switching to them to maintain balance.
         if (lastFocus !== 'friend' && Math.random() > 0.4) {
              friendInstruction += " MANDATORY: FOCUS ON THE CO-STAR FOR THIS PANEL.";
         } else {
@@ -140,8 +165,9 @@ const App: React.FC = () => {
     }
     const sourceStoryText = uploadedStoryRef.current?.text?.trim();
     if (sourceStoryText) {
-        const truncatedStory = sourceStoryText.slice(0, 24000);
-        coreDriver += `\n\nSOURCE STORY TO ADAPT (CRITICAL: Faithfully adapt the plot, characters, setting, and progression of this uploaded story across ${MAX_STORY_PAGES} pages. Map Page ${pageNum}/${MAX_STORY_PAGES} to the matching point in the narrative arc):\n"""\n${truncatedStory}\n"""`;
+        const currentSlice = getStorySliceForPage(sourceStoryText, pageNum, MAX_STORY_PAGES);
+        const fullExcerpt = sourceStoryText.slice(0, 6000);
+        coreDriver += `\n\nFULL STORY CONTEXT:\n"""\n${fullExcerpt}\n"""\n\nSPECIFIC STORY BEAT FOR PAGE ${pageNum}/${MAX_STORY_PAGES} (ADAPT THIS EXACT MOMENT INTO THIS PANEL, ADVANCING THE PLOT FORWARD):\n"""\n${currentSlice}\n"""`;
     }
 
     // Guardrails to prevent everything becoming "Quantum Sci-Fi"
@@ -168,13 +194,13 @@ const App: React.FC = () => {
         instruction += " End with a PSYCHOLOGICAL choice about VALUES, RELATIONSHIPS, or RISK. (e.g., Truth vs. Safety, Forgive vs. Avenge). The options must NOT be simple physical actions like 'Go Left'.";
     } else {
         if (pageNum === 1) {
-            instruction += " INCITING INCIDENT. An event disrupts the status quo. Establish the genre's intended mood. (If Slice of Life: A social snag/surprise. If Adventure: A call to action).";
+            instruction += " INCITING INCIDENT. An event disrupts the status quo. Establish the genre's intended mood.";
         } else if (pageNum <= 4) {
-            instruction += " RISING ACTION. The heroes engage with the new situation. Focus on dialogue, character dynamics, and initial challenges.";
+            instruction += " RISING ACTION. The protagonist engages with the new situation. Focus on dialogue, movement to new locations, and initial discoveries.";
         } else if (pageNum <= 8) {
-            instruction += " COMPLICATION. A twist occurs! A secret is revealed, a misunderstanding deepens, or the path is blocked. (Keep intensity appropriate to Genre - e.g. Social awkwardness for Comedy, Danger for Horror).";
+            instruction += " COMPLICATION. A twist occurs! A secret is revealed, a new place is reached, or an obstacle appears.";
         } else {
-            instruction += " CLIMAX. The confrontation with the main conflict. The truth comes out, the contest ends, or the battle is fought.";
+            instruction += " CLIMAX. The confrontation with the main conflict. The truth comes out or the key discovery is made.";
         }
     }
 
@@ -188,27 +214,27 @@ TARGET LANGUAGE FOR TEXT: ${langName} (CRITICAL: CAPTIONS, DIALOGUE, CHOICES MUS
 ${coreDriver}
 
 CHARACTERS:
-- HERO: Active.
+- HERO: Active protagonist (${heroRef.current.desc || "Main protagonist"}).
 - CO-STAR: ${friendInstruction}
 
-PREVIOUS PANELS (READ CAREFULLY):
+PREVIOUS PANELS (DO NOT REPEAT THESE LOCATIONS OR POSES):
 ${historyText.length > 0 ? historyText : "Start the adventure."}
 
 RULES:
-1. NO REPETITION. Do not use the same captions or dialogue from previous pages.
-2. IF CO-STAR IS ACTIVE, THEY MUST APPEAR FREQUENTLY.
-3. VARIETY. If page ${pageNum-1} was an action shot, make this one a reaction or wide shot.
-4. LANGUAGE: All user-facing text MUST be in ${langName}.
-5. Avoid saying "CO-star" and "hero" in the text captions. Use names if established, or generic descriptors.
-6. VISUAL SAFETY: Keep the "scene" visual description PG-13 comic-book stylized (use dramatic shadows, sparks, neon lighting, rain, and emotion; avoid graphic gore, open wounds, or explicit blood so the illustrator model never rejects the panel).
+1. NO REPETITION OR STAGNATION. Move the plot forward on every single page! Never leave the character standing in the same doorway or hallway across consecutive pages.
+2. EXPLICIT PROTAGONIST DESCRIPTION IN "scene": In the English "scene" field, explicitly describe the protagonist's gender, appearance, and concrete action (e.g. "Valeria, a young woman with dark hair in a coat, examines an old map beside a coastal cliff") rather than writing generic placeholders like "The HERO stands".
+3. VARIETY. Change camera angle and setting as the story progresses.
+4. LANGUAGE: All user-facing text (caption, dialogue, choices) MUST be in ${langName}.
+5. Avoid saying "CO-star" and "hero" in the text captions. Use character names from the story.
+6. VISUAL SAFETY: Keep the "scene" visual description PG-13 comic-book stylized.
 
 INSTRUCTION: ${instruction}
 
 OUTPUT STRICT JSON ONLY (No markdown formatting):
 {
   "caption": "Unique narrator text in ${langName}. (${capLimit}).",
-  "dialogue": "Unique speech in ${langName}. (${diaLimit}). Optional.",
-  "scene": "Vivid PG-13 visual description (ALWAYS IN ENGLISH for the artist model). MUST mention 'HERO' or 'CO-STAR' if they are present.",
+  "dialogue": "Unique speech in ${langName}. (${diaLimit}).",
+  "scene": "Vivid PG-13 visual description (ALWAYS IN ENGLISH for the artist model) with explicit character appearance, action, and setting.",
   "focus_char": "hero" OR "friend" OR "other",
   "choices": ["Option A in ${langName}", "Option B in ${langName}"] (Only if decision page)
 }
@@ -324,7 +350,7 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
         } else {
             const sceneText = useSanitizedScene ? sanitizeSceneForComicArt(beat.scene) : beat.scene;
             promptText += `TYPE: Vertical comic book panel. SCENE: ${sceneText}. `;
-            promptText += `INSTRUCTIONS: Maintain consistent character appearance across panels. If scene mentions 'HERO', follow REFERENCE 1. If scene mentions 'CO-STAR' or 'SIDEKICK', follow REFERENCE 2.`;
+            promptText += `INSTRUCTIONS: Maintain consistent character appearance across panels. Follow REFERENCE 1 for the main protagonist.`;
         }
 
         parts.push({ text: promptText });

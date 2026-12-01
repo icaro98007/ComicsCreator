@@ -5,6 +5,7 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
+import zlib from "zlib";
 import { createServer as createViteServer } from "vite";
 
 const envPath = path.join(process.cwd(), ".env");
@@ -120,6 +121,57 @@ function buildStoryboardPanelBase64(promptText: string): string {
   return Buffer.from(svg, "utf-8").toString("base64");
 }
 
+function extractRawPdfFallbackText(pdfBuffer: Buffer): string {
+  try {
+    const rawStr = pdfBuffer.toString("latin1");
+    const chunks: string[] = [];
+
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let match: RegExpExecArray | null;
+    while ((match = streamRegex.exec(rawStr)) !== null) {
+      const streamData = Buffer.from(match[1], "latin1");
+      let decoded = "";
+      try {
+        decoded = zlib.inflateSync(streamData).toString("latin1");
+      } catch {
+        decoded = match[1];
+      }
+
+      const textMatches = decoded.match(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g) || [];
+      for (const tm of textMatches) {
+        const inner = tm
+          .replace(/\)\s*Tj$/, "")
+          .replace(/^\(/, "")
+          .replace(/\\([()\\])/g, "$1")
+          .replace(/\\[nrt]/g, " ");
+        if (/[a-zA-Z0-9áéíóúÁÉÍÓÚñÑ]/.test(inner)) {
+          chunks.push(inner);
+        }
+      }
+
+      const arrayTextMatches = decoded.match(/\[([\s\S]*?)\]\s*TJ/g) || [];
+      for (const atm of arrayTextMatches) {
+        const parts = atm.match(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g) || [];
+        const joined = parts
+          .map((p) =>
+            p
+              .slice(1, -1)
+              .replace(/\\([()\\])/g, "$1")
+              .replace(/\\[nrt]/g, " ")
+          )
+          .join("");
+        if (/[a-zA-Z0-9áéíóúÁÉÍÓÚñÑ]/.test(joined)) {
+          chunks.push(joined);
+        }
+      }
+    }
+
+    return chunks.join(" ").replace(/\s+/g, " ").trim();
+  } catch {
+    return "";
+  }
+}
+
 function extractPromptText(input: any): string {
   if (typeof input === "string") return input;
   if (Array.isArray(input)) {
@@ -141,6 +193,7 @@ function extractPromptText(input: any): string {
 }
 
 let lastGuideDescription = "";
+let activeHeroDescription = "";
 
 function extractInlineImages(input: any): string[] {
   const images: string[] = [];
@@ -167,7 +220,9 @@ async function analyzeGuideImageIfPresent(
   ollamaUrl: string
 ): Promise<string> {
   const images = extractInlineImages(contents);
-  if (images.length === 0) return lastGuideDescription;
+  if (images.length === 0) {
+    return activeHeroDescription || lastGuideDescription;
+  }
 
   const visionModel = process.env.OLLAMA_VISION_MODEL || "moondream";
   try {
@@ -181,7 +236,7 @@ async function analyzeGuideImageIfPresent(
           {
             role: "user",
             content:
-              "Describe briefly in English (max 35 words, comma-separated tags) the main subject of this reference image for an illustrator: specify if it is an elderly woman/man, child, or specific animal species, plus hair/fur, clothing, colors, and key features.",
+              "Describe briefly in English (max 35 words, comma-separated tags) the main subject of this reference image for an illustrator: accurately state age group (young woman, young man, child, or elderly person), hair color and style, clothing, and key visual traits. Do not call a young person elderly.",
             images: [images[0]],
           },
         ],
@@ -192,13 +247,14 @@ async function analyzeGuideImageIfPresent(
       const desc = (data?.message?.content || "").replace(/\s+/g, " ").trim();
       if (desc) {
         lastGuideDescription = desc.slice(0, 260);
+        activeHeroDescription = lastGuideDescription;
         console.log("[Vision Guide]:", lastGuideDescription);
       }
     }
   } catch (err: any) {
     console.warn("[Vision Guide Warning]:", err?.message || err);
   }
-  return lastGuideDescription;
+  return activeHeroDescription || lastGuideDescription;
 }
 
 function ensureComicDialogues(rawText: string): string {
@@ -403,16 +459,19 @@ async function generateComfyImageBase64(
 
   const workflow = JSON.parse(fs.readFileSync(workflowPath, "utf-8"));
   const profile = selectModelProfile(promptText);
+  const envGuideAnchor = (process.env.COMFY_GUIDE_ANCHOR || "").trim();
   const guideAnchor = (
+    activeHeroDescription ||
     lastGuideDescription ||
-    process.env.COMFY_GUIDE_ANCHOR ||
+    envGuideAnchor ||
     "consistent character design, clear proportions"
   ).trim();
 
   const cleanScene = promptText
     .replace(/REFERENCE\s*\d+\s*\[[^\]]+\]:?/gi, "")
     .replace(/\b(comic book panel|vertical comic panel|comic book cover|manga page)\b/gi, "")
-    .replace(/\[?HERO\]?/g, guideAnchor)
+    .replace(/\[?HERO\]?/gi, guideAnchor)
+    .replace(/\bthe hero\b/gi, guideAnchor)
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 800);
@@ -423,6 +482,19 @@ async function generateComfyImageBase64(
     /\b(animal|dog|perro|cat|gato|wolf|lobo|bird|pájaro|fox|zorro|quadruped|fur)\b/i.test(
       `${guideAnchor} ${guideTraits} ${cleanScene}`
     );
+
+  const isChildRequested = /\b(child|kid|little girl|little boy|toddler|niño|niña)\b/i.test(
+    `${guideAnchor} ${cleanScene}`
+  );
+  const isElderlyRequested = /\b(elderly|old woman|old man|aged|wrinkled|anciana|abuela)\b/i.test(
+    `${guideAnchor} ${cleanScene}`
+  );
+  const ageGuardNeg = [
+    !isChildRequested ? "child, kid, little girl, little boy, child proportions" : "",
+    !isElderlyRequested ? "elderly, wrinkled, aged" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   const shotFramings = [
     "medium shot showing character and detailed environment",
@@ -483,13 +555,14 @@ async function generateComfyImageBase64(
     const animalNeg = isAnimalGuide
       ? ", anthropomorphic, human body, standing upright like human"
       : "";
+    const extraAgeBlock = ageGuardNeg ? `, ${ageGuardNeg}` : "";
     if (
       negNodeId &&
       workflow[negNodeId]?.inputs &&
       typeof workflow[negNodeId].inputs.text === "string"
     ) {
       if (!workflow[negNodeId].inputs.text.includes("multiple panels")) {
-        workflow[negNodeId].inputs.text += `${profile.negativeExtra}${animalNeg}`;
+        workflow[negNodeId].inputs.text += `${profile.negativeExtra}${animalNeg}${extraAgeBlock}`;
       }
     }
   } else if (workflow["67"]?.inputs) {
@@ -599,6 +672,84 @@ async function startServer() {
     res.json({ status: "ok", mode: "local-ollama-comfyui" });
   });
 
+  app.post("/api/extract-pdf", async (req, res): Promise<any> => {
+    try {
+      const rawBase64 = String(req.body?.base64 || req.body?.pdfBase64 || "")
+        .replace(/^data:application\/pdf;base64,/i, "")
+        .trim();
+
+      if (!rawBase64) {
+        return res.status(400).json({ error: "Falta el contenido base64 del PDF." });
+      }
+
+      const pdfBuffer = Buffer.from(rawBase64, "base64");
+      let extractedText = "";
+      let pageCount = 0;
+
+      try {
+        const mod: any = await import("pdf-parse");
+        if (typeof mod === "function") {
+          const parsed = await mod(pdfBuffer);
+          pageCount = parsed?.numpages || 0;
+          extractedText = String(parsed?.text || "");
+        } else if (typeof mod?.default === "function") {
+          const parsed = await mod.default(pdfBuffer);
+          pageCount = parsed?.numpages || 0;
+          extractedText = String(parsed?.text || "");
+        } else if (typeof mod?.PDFParse === "function") {
+          const parser = new mod.PDFParse({ data: pdfBuffer });
+          const textResult = await parser.getText();
+          const infoResult = await parser.getInfo().catch(() => null);
+          pageCount =
+            infoResult?.total || infoResult?.numpages || textResult?.pages?.length || 0;
+          extractedText = String(textResult?.text || "");
+          if (typeof parser.destroy === "function") {
+            await parser.destroy().catch(() => {});
+          }
+        }
+      } catch (parseErr: any) {
+        console.warn("[Backend] pdf-parse fallback:", parseErr?.message || parseErr);
+      }
+
+      if (!extractedText.trim()) {
+        extractedText = extractRawPdfFallbackText(pdfBuffer);
+      }
+
+      if (!pageCount && pdfBuffer.length > 0) {
+        const pagesMatch = pdfBuffer.toString("latin1").match(/\/Type\s*\/Page\b/g);
+        pageCount = pagesMatch ? pagesMatch.length : extractedText.trim() ? 1 : 0;
+      }
+
+      extractedText = extractedText
+        .replace(/\\documentclass(\[[^\]]*\])?\{[^}]*\}/g, " ")
+        .replace(/\\usepackage(\[[^\]]*\])?\{[^}]*\}/g, " ")
+        .replace(/\\babelprovide(\[[^\]]*\])?\{[^}]*\}/g, " ")
+        .replace(/\\babelfont(\[[^\]]*\])?\{[^}]*\}\{[^}]*\}/g, " ")
+        .replace(/\\begin\{document\}|\\end\{document\}/g, " ")
+        .replace(/\\section\*?\{([^}]*)\}/g, "$1. ")
+        .replace(/\\textit\{``([^}]*)''\}/g, '"$1"')
+        .replace(/\\textit\{([^}]*)\}/g, '"$1"')
+        .replace(/\\[a-zA-Z]+\*?(\[[^\]]*\])?\{([^}]*)\}/g, "$2")
+        .replace(/\\[a-zA-Z]+\*?/g, " ")
+        .replace(/[{}]/g, " ")
+        .replace(/--\s*\d+\s*of\s*\d+\s*--/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      return res.json({
+        text: extractedText,
+        pageCount,
+        charCount: extractedText.length,
+        isScannedOrEmpty: extractedText.length < 40,
+      });
+    } catch (error: any) {
+      console.error("[Backend] /api/extract-pdf error:", error);
+      return res
+        .status(500)
+        .json({ error: error.message || "Error al extraer texto del PDF." });
+    }
+  });
+
   app.post("/api/generate-content", async (req, res): Promise<any> => {
     try {
       const { contents, config } = req.body || {};
@@ -651,7 +802,7 @@ async function startServer() {
 
       const systemInstruction = `${baseSystem}
 REGLAS OBLIGATORIAS DE GUION:
-1. Respeta estrictamente el protagonista y los personajes descritos en la historia y la referencia visual (si hay una anciana, niño o animal como guía, debe mantenerse coherente en las escenas).${heroIdentityRule}
+1. Respeta estrictamente el protagonista y los personajes descritos en la historia y la referencia visual (mantén coherente la edad, rasgos y género del protagonista en todas las escenas).${heroIdentityRule}
 2. Cada página/viñeta DEBE incluir diálogos dinámicos entre personajes o monólogos internos y cuadros de narración (nunca dejes los campos de diálogo vacíos).${schemaHint}`;
 
       const wantsJson =
