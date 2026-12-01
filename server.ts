@@ -497,10 +497,14 @@ async function generateComfyImageBase64(
     .join(", ");
 
   const shotFramings = [
-    "medium shot showing character and detailed environment",
-    "wide establishing shot with rich atmospheric background",
-    "dynamic three-quarter action composition",
-    "dramatic low-angle framing",
+    "dramatic dutch angle, dynamic action pose in motion, cinematic depth of field, environmental storytelling",
+    "over-the-shoulder perspective looking toward the destination, rich foreground and background details",
+    "extreme low-angle worm's-eye view, towering architecture and dramatic sky, foreshortened perspective",
+    "close-up expressive reaction shot, intense emotion, dramatic rim lighting, detailed background elements",
+    "wide panoramic establishing shot, character exploring a vast detailed environment, atmospheric perspective",
+    "dynamic side-profile tracking shot, mid-stride movement, wind and motion particles, rich scenery",
+    "high-angle bird's-eye view looking down at the scene, intricate floor and environmental layout",
+    "two-shot interaction with secondary elements and props in the foreground, storytelling composition",
   ];
   const seed = Math.floor(Math.random() * 1_000_000_000);
   const framing = shotFramings[seed % shotFramings.length];

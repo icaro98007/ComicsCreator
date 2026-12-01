@@ -18,6 +18,17 @@ const MODEL_IMAGE_GEN_NAME = "gemini-3-pro-image-preview";
 const MODEL_IMAGE_FALLBACK_NAME = "gemini-3.1-flash-lite-image";
 const MODEL_TEXT_NAME = "gemini-4-hydrogen";
 
+const CAMERA_ANGLES = [
+  "dramatic dutch angle, dynamic action pose in motion, cinematic depth of field, rich environmental props",
+  "over-the-shoulder perspective looking toward the destination or clue, detailed foreground and background",
+  "extreme low-angle worm's-eye view, towering architecture and dramatic sky, foreshortened perspective",
+  "intense close-up reaction shot, expressive emotion, dramatic rim lighting, atmospheric particles",
+  "wide panoramic establishing shot, character navigating a vast detailed environment, atmospheric depth",
+  "dynamic side-profile tracking shot, mid-stride movement, wind and motion, intricate scenery",
+  "high-angle bird's-eye view looking down at the scene, complex floor layout and surrounding objects",
+  "medium-wide storytelling composition with foreground props, secondary elements, and layered lighting",
+];
+
 const App: React.FC = () => {
   // --- API Key Hook ---
   const { validateApiKey, setShowApiKeyDialog, showApiKeyDialog, handleApiKeyDialogContinue } = useApiKey();
@@ -53,7 +64,6 @@ const App: React.FC = () => {
   const imageQuotaExhaustedRef = useRef(false);
 
   // --- AI Helpers ---
-  // Helper to always get a fresh instance with the selected key
   const getAI = () => {
     return new GoogleGenAI({ apiKey: "server-side" });
   };
@@ -122,6 +132,7 @@ const App: React.FC = () => {
 
     const isFinalPage = pageNum === MAX_STORY_PAGES;
     const langName = LANGUAGES.find(l => l.code === selectedLanguage)?.name || "English";
+    const assignedShot = CAMERA_ANGLES[(pageNum - 1) % CAMERA_ANGLES.length];
 
     // Get relevant history and last focus to prevent repetition
     const relevantHistory = history
@@ -211,22 +222,24 @@ const App: React.FC = () => {
     const prompt = `
 You are writing a comic book script. PAGE ${pageNum} of ${MAX_STORY_PAGES}.
 TARGET LANGUAGE FOR TEXT: ${langName} (CRITICAL: CAPTIONS, DIALOGUE, CHOICES MUST BE IN THIS LANGUAGE).
+REQUIRED CAMERA COMPOSITION FOR THIS PAGE: ${assignedShot}
 ${coreDriver}
 
 CHARACTERS:
 - HERO: Active protagonist (${heroRef.current.desc || "Main protagonist"}).
 - CO-STAR: ${friendInstruction}
 
-PREVIOUS PANELS (DO NOT REPEAT THESE LOCATIONS OR POSES):
+PREVIOUS PANELS (DO NOT REPEAT THESE LOCATIONS, POSES, OR FRAMINGS):
 ${historyText.length > 0 ? historyText : "Start the adventure."}
 
 RULES:
-1. NO REPETITION OR STAGNATION. Move the plot forward on every single page! Never leave the character standing in the same doorway or hallway across consecutive pages.
-2. EXPLICIT PROTAGONIST DESCRIPTION IN "scene": In the English "scene" field, explicitly describe the protagonist's gender, appearance, and concrete action (e.g. "Valeria, a young woman with dark hair in a coat, examines an old map beside a coastal cliff") rather than writing generic placeholders like "The HERO stands".
-3. VARIETY. Change camera angle and setting as the story progresses.
-4. LANGUAGE: All user-facing text (caption, dialogue, choices) MUST be in ${langName}.
-5. Avoid saying "CO-star" and "hero" in the text captions. Use character names from the story.
-6. VISUAL SAFETY: Keep the "scene" visual description PG-13 comic-book stylized.
+1. NO REPETITION OR STATIC POSES. Move the plot forward on every single page! NEVER describe the character merely standing still, walking neutrally, or looking at the camera. Show a CONCRETE DYNAMIC ACTION (e.g., breaking a wax seal, spreading a map over a cluttered workbench, running along a storm-lashed pier, shining a lantern beam into dark rocks, climbing a spiral staircase).
+2. RICH VISUAL CONTENT IN "scene": Pack the English "scene" description with specific foreground/background props, weather effects, lighting contrast, secondary details, and the required camera composition (${assignedShot}).
+3. EXPLICIT PROTAGONIST DESCRIPTION IN "scene": Explicitly describe the protagonist's appearance, clothing, and active body posture in English rather than writing generic placeholders like "The HERO stands".
+4. VARIETY. Never repeat the exact same setting or camera angle across consecutive pages.
+5. LANGUAGE: All user-facing text (caption, dialogue, choices) MUST be in ${langName}.
+6. Avoid saying "CO-star" and "hero" in the text captions. Use character names from the story.
+7. VISUAL SAFETY: Keep the "scene" visual description PG-13 comic-book stylized.
 
 INSTRUCTION: ${instruction}
 
@@ -234,7 +247,7 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
 {
   "caption": "Unique narrator text in ${langName}. (${capLimit}).",
   "dialogue": "Unique speech in ${langName}. (${diaLimit}).",
-  "scene": "Vivid PG-13 visual description (ALWAYS IN ENGLISH for the artist model) with explicit character appearance, action, and setting.",
+  "scene": "Vivid PG-13 visual description (ALWAYS IN ENGLISH for the artist model) starting with '${assignedShot}', detailing character action, clothing, props, lighting, and rich setting.",
   "focus_char": "hero" OR "friend" OR "other",
   "choices": ["Option A in ${langName}", "Option B in ${langName}"] (Only if decision page)
 }
@@ -259,7 +272,7 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
         handleAPIError(e);
         return { 
             caption: pageNum === 1 ? "It began..." : "...", 
-            scene: `Generic scene for page ${pageNum}.`, 
+            scene: `${assignedShot}, dynamic comic scene for page ${pageNum} with rich environment.`, 
             focus_char: 'hero', 
             choices: [] 
         };
@@ -340,17 +353,17 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
         }
 
         const styleEra = selectedGenre === 'Custom' ? "Modern American" : selectedGenre;
-        let promptText = `STYLE: ${styleEra} graphic novel comic book art, crisp ink linework, dramatic comic lighting, rich stylized colors. `;
+        let promptText = `STYLE: ${styleEra} graphic novel comic book art, crisp ink linework, dramatic comic lighting, intricate background details, rich environmental storytelling. `;
         
         if (type === 'cover') {
             const langName = LANGUAGES.find(l => l.code === selectedLanguage)?.name || "English";
-            promptText += `TYPE: Comic Book Cover. TITLE: "INFINITE HEROES" (OR LOCALIZED TRANSLATION IN ${langName.toUpperCase()}). Main visual: Dynamic action shot of [HERO] (Use REFERENCE 1).`;
+            promptText += `TYPE: Comic Book Cover. TITLE: "INFINITE HEROES" (OR LOCALIZED TRANSLATION IN ${langName.toUpperCase()}). Main visual: Dynamic action shot of [HERO] (Use REFERENCE 1) surrounded by dramatic story elements.`;
         } else if (type === 'back_cover') {
             promptText += `TYPE: Comic Back Cover. FULL PAGE VERTICAL ART. Dramatic teaser. Text: "NEXT ISSUE SOON".`;
         } else {
             const sceneText = useSanitizedScene ? sanitizeSceneForComicArt(beat.scene) : beat.scene;
             promptText += `TYPE: Vertical comic book panel. SCENE: ${sceneText}. `;
-            promptText += `INSTRUCTIONS: Maintain consistent character appearance across panels. Follow REFERENCE 1 for the main protagonist.`;
+            promptText += `INSTRUCTIONS: Maintain consistent character appearance across panels while varying camera angle, pose, and rich background elements. Follow REFERENCE 1 for the main protagonist.`;
         }
 
         parts.push({ text: promptText });
@@ -578,7 +591,6 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
             doc.addImage(face.imageUrl, imgFormat, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
 
             if (face.type === 'story' && face.narrative) {
-                // Cuadro superior de narración (amarillo estilo cómic)
                 if (face.narrative.caption) {
                     doc.setFont('helvetica', 'bold');
                     doc.setFontSize(10.5);
@@ -595,7 +607,6 @@ OUTPUT STRICT JSON ONLY (No markdown formatting):
                     doc.text(capLines, 32, 35);
                 }
 
-                // Globo inferior de diálogo (blanco redondeado con borde negro)
                 if (face.narrative.dialogue) {
                     doc.setFont('helvetica', 'bold');
                     doc.setFontSize(11.5);
